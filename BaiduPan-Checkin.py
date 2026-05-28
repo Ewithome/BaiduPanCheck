@@ -74,11 +74,21 @@ def get_user_info():
     url = 'https://pan.baidu.com/rest/2.0/membership/user?app_id=250528&web=5&method=query'
     response = requests.get(url, headers=HEADERS)
     if response.status_code == 200:
+        error_code = re.search(r'"error_code":(\d+)', response.text)
+        error_msg = re.search(r'"error_msg":"(.*?)"', response.text)
+        if error_code and error_code.group(1) != '0':
+            print("获取用户信息失败，可能 cookie 已过期，请更新 cookie")
+            if error_msg:
+                print(f"错误信息: {error_msg.group(1)}")
+            return
         current_value = re.search(r'current_value":(\d+)', response.text)
         current_level = re.search(r'current_level":(\d+)', response.text)
-        print(f"当前会员等级: {current_level.group(1) if current_level else '未知'}, 成长值: {current_value.group(1) if current_value else '未知'}")
+        if current_value or current_level:
+            print(f"当前会员等级: {current_level.group(1) if current_level else '未知'}, 成长值: {current_value.group(1) if current_value else '未知'}")
+        else:
+            print("获取用户信息失败，可能 cookie 已过期，请更新 cookie")
     else:
-        print("获取用户信息失败")
+        print("获取用户信息失败，可能 cookie 已过期，请更新 cookie")
 
 def main():
     signin()
