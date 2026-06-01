@@ -10,6 +10,8 @@ import requests
 import time
 import re
 import os
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 cookie_file_path = os.path.join(os.path.dirname(__file__), 'cookies.txt')
 if os.path.exists(cookie_file_path):
@@ -33,9 +35,66 @@ HEADERS = {
     'Cookie': COOKIES
 }
 
+TIMEOUT = 15
+
+
+def get_proxy_env():
+    proxy_keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+    return {k: os.environ.get(k) for k in proxy_keys if os.environ.get(k)}
+
+
+def print_proxy_hint():
+    proxy_env = get_proxy_env()
+    print("检测到网络链路异常，疑似代理导致 TLS 握手失败。")
+    if proxy_env:
+        print("当前代理环境变量：")
+        for key in proxy_env:
+            print(f"  - {key}")
+    else:
+        print("未检测到 HTTP(S)_PROXY 环境变量，但系统代理/抓包工具仍可能影响连接。")
+    print("请先关闭代理工具后重试。")
+
+
+def build_session():
+    session = requests.Session()
+    # 避免读取系统 HTTP(S)_PROXY，某些代理会导致 TLS 握手 EOF。
+    session.trust_env = False
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=3,
+        status=3,
+        backoff_factor=0.8,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["HEAD", "GET", "OPTIONS"]
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+SESSION = build_session()
+
+
+def safe_get(url):
+    try:
+        return SESSION.get(url, headers=HEADERS, timeout=TIMEOUT)
+    except requests.exceptions.SSLError as exc:
+        print(f"网络 SSL 握手失败: {exc}")
+        print_proxy_hint()
+    except requests.exceptions.ProxyError as exc:
+        print(f"代理连接失败: {exc}")
+        print_proxy_hint()
+    except requests.exceptions.RequestException as exc:
+        print(f"网络请求失败: {exc}")
+    return None
+
 def signin():
     url = 'https://pan.baidu.com/rest/2.0/membership/level?app_id=250528&web=5&method=signin'
-    response = requests.get(url, headers=HEADERS)
+    response = safe_get(url)
+    if response is None:
+        return
     if response.status_code == 200:
         sign_point = re.search(r'points":(\d+)', response.text)
         signin_error_msg = re.search(r'"error_msg":"(.*?)"', response.text)
@@ -50,7 +109,9 @@ def delay(seconds):
 
 def get_daily_question():
     url = 'https://pan.baidu.com/act/v2/membergrowv2/getdailyquestion?app_id=250528&web=5'
-    response = requests.get(url, headers=HEADERS)
+    response = safe_get(url)
+    if response is None:
+        return None, None
     if response.status_code == 200:
         answer = re.search(r'"answer":(\d+)', response.text)
         ask_id = re.search(r'"ask_id":(\d+)', response.text)
@@ -60,7 +121,9 @@ def get_daily_question():
 
 def answer_question(answer, ask_id):
     url = f'https://pan.baidu.com/act/v2/membergrowv2/answerquestion?app_id=250528&web=5&ask_id={ask_id}&answer={answer}'
-    response = requests.get(url, headers=HEADERS)
+    response = safe_get(url)
+    if response is None:
+        return
     if response.status_code == 200:
         answer_msg = re.search(r'"show_msg":"(.*?)"', response.text)
         answer_score = re.search(r'"score":(\d+)', response.text)
@@ -72,7 +135,9 @@ def answer_question(answer, ask_id):
 
 def get_user_info():
     url = 'https://pan.baidu.com/rest/2.0/membership/user?app_id=250528&web=5&method=query'
-    response = requests.get(url, headers=HEADERS)
+    response = safe_get(url)
+    if response is None:
+        return
     if response.status_code == 200:
         error_code = re.search(r'"error_code":(\d+)', response.text)
         error_msg = re.search(r'"error_msg":"(.*?)"', response.text)
